@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Web Mercator (EPSG:3857)</title>
+  <script type="module"
+    src="https://ajax.googleapis.com/ajax/libs/model-viewer/4.0.0/model-viewer.min.js"></script>
+  <style>
+    html, body { margin: 0; height: 100%; font-family: system-ui, sans-serif; background: #000; color: #fff; }
+    header { padding: 10px 14px; display: flex; gap: 16px; align-items: center; justify-content: space-between; }
+    header h1 { font-size: 1.1rem; margin: 0; }
+    model-viewer { width: 100%; height: calc(100vh - 52px); background: #000; }
+    button { font: inherit; padding: 4px 10px; cursor: pointer; background: #222; color: #fff; border: 1px solid #555; border-radius: 4px; }
+    button:hover { background: #333; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Web Mercator (EPSG:3857)</h1>
+    <button id="replay">Replay</button>
+  </header>
+
+  <model-viewer id="mv" src="models/world_web_mercator.glb"
+    camera-controls touch-action="pan-y" autoplay
+    ar ar-modes="webxr scene-viewer quick-look"></model-viewer>
+
+  <script>
+    const mv = document.getElementById('mv');
+    document.getElementById('replay').addEventListener('click', () => {
+      mv.currentTime = 0;
+      mv.play({ repetitions: 1 });
+    });
+  </script>
+</body>
+</html>
