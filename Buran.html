@@ -20,13 +20,12 @@
 </head>
 <body>
   <header>
-    <h1>Buran 3D</h1>
-    <label><input type="checkbox" id="sync" checked> Link cameras</label>
+    <h1>Buran vehicle flows</h1>
   </header>
 
   <main>
     <figure>
-      <h2>Buran 3D</h2>
+      <h2>Buran 3D model</h2>
       <model-viewer id="mv1" src="models/Buran.glb"
         camera-controls touch-action="pan-y" autoplay
         ar ar-modes="webxr scene-viewer quick-look">
@@ -34,7 +33,7 @@
       </model-viewer>
     </figure>
     <figure>
-      <h2>Buran Vehicle Flows</h2>
+      <h2>Buran with modelled vehicle flows</h2>
       <model-viewer id="mv2" src="models/Buran_flows_animated.glb"
         camera-controls touch-action="pan-y" autoplay
         ar ar-modes="webxr scene-viewer quick-look">
@@ -44,10 +43,6 @@
   </main>
 
   <script>
-    const mv1 = document.getElementById('mv1');
-    const mv2 = document.getElementById('mv2');
-    const sync = document.getElementById('sync');
-
     // Replay buttons
     document.querySelectorAll('[data-replay]').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -56,20 +51,6 @@
         mv.play();
       });
     });
-
-    // Linked cameras: copy the view from whichever viewer the user is moving
-    function link(from, to) {
-      from.addEventListener('camera-change', e => {
-        if (!sync.checked || e.detail.source !== 'user-interaction') return;
-        const o = from.getCameraOrbit(), t = from.getCameraTarget();
-        to.cameraOrbit  = `${o.theta}rad ${o.phi}rad ${o.radius}m`;
-        to.cameraTarget = `${t.x}m ${t.y}m ${t.z}m`;
-        to.fieldOfView  = `${from.getFieldOfView()}deg`;
-        to.jumpCameraToGoal();
-      });
-    }
-    link(mv1, mv2);
-    link(mv2, mv1);
   </script>
 </body>
 </html>
