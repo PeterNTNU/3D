@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Web Mercator vs UTM 32N</title>
+  <script type="module"
+    src="https://ajax.googleapis.com/ajax/libs/model-viewer/4.0.0/model-viewer.min.js"></script>
+  <style>
+    html, body { margin: 0; height: 100%; font-family: system-ui, sans-serif; background: #fafafa; }
+    header { padding: 10px 14px; display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+    header h1 { font-size: 1.1rem; margin: 0; }
+    main { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 0 8px 8px; height: calc(100vh - 56px); }
+    @media (max-width: 800px) { main { grid-template-columns: 1fr; height: auto; } }
+    figure { margin: 0; display: flex; flex-direction: column; background: #fff; border: 1px solid #ddd; border-radius: 6px; overflow: hidden; }
+    figcaption { padding: 6px 10px; display: flex; justify-content: space-between; align-items: center; font-weight: 600; }
+    model-viewer { flex: 1; width: 100%; min-height: 60vh; background: #eef1f4; }
+    button { font: inherit; padding: 4px 10px; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Web Mercator vs UTM zone 32N</h1>
+    <label><input type="checkbox" id="sync" checked> Link cameras</label>
+  </header>
+
+  <main>
+    <figure>
+      <figcaption>
+        Web Mercator (EPSG:3857)
+        <button data-replay="mv1">Replay</button>
+      </figcaption>
+      <model-viewer id="mv1" src="models/world_web_mercator.glb"
+        camera-controls touch-action="pan-y" autoplay
+        ar ar-modes="webxr scene-viewer quick-look"></model-viewer>
+    </figure>
+
+    <figure>
+      <figcaption>
+        UTM 32N (EPSG:25832)
+        <button data-replay="mv2">Replay</button>
+      </figcaption>
+      <model-viewer id="mv2" src="models/utm32n.glb"
+        camera-controls touch-action="pan-y" autoplay
+        ar ar-modes="webxr scene-viewer quick-look"></model-viewer>
+    </figure>
+  </main>
+
+  <script>
+    const mv1 = document.getElementById('mv1');
+    const mv2 = document.getElementById('mv2');
+    const sync = document.getElementById('sync');
+
+    // Copy camera from the viewer the user is moving to the other one
+    function link(src, dst) {
+      src.addEventListener('camera-change', e => {
+        if (!sync.checked || e.detail.source !== 'user-interaction') return;
+        dst.cameraOrbit  = src.getCameraOrbit().toString();
+        dst.cameraTarget = src.getCameraTarget().toString();
+        dst.fieldOfView  = src.getFieldOfView() + 'deg';
+        dst.jumpCameraToGoal();
+      });
+    }
+    link(mv1, mv2);
+    link(mv2, mv1);
+
+    // Restart the animation (e.g. the globe-to-flat morph)
+    document.querySelectorAll('[data-replay]').forEach(b => {
+      b.addEventListener('click', () => {
+        const mv = document.getElementById(b.dataset.replay);
+        mv.currentTime = 0;
+        mv.play({ repetitions: 1 });
+      });
+    });
+  </script>
+</body>
+</html>
