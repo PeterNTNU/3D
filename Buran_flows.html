@@ -8,32 +8,39 @@
     src="https://ajax.googleapis.com/ajax/libs/model-viewer/4.0.0/model-viewer.min.js"></script>
   <style>
     html, body { margin: 0; height: 100%; font-family: system-ui, sans-serif; background: #fafafa; }
-    header { padding: 10px 14px; display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+    body { display: flex; flex-direction: column; }
+    header { padding: 10px 14px; }
     header h1 { font-size: 1.1rem; margin: 0; }
-    main { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 0 8px 8px; height: calc(100vh - 56px); }
-    @media (max-width: 800px) { main { grid-template-columns: 1fr; height: auto; } }
-    figure { margin: 0; display: flex; flex-direction: column; background: #fff; border: 1px solid #ddd; border-radius: 6px; overflow: hidden; }
-    model-viewer { flex: 1; width: 100%; min-height: 60vh; background: #eef1f4; }
-    button { font: inherit; padding: 4px 10px; cursor: pointer; }
-    .replay { position: absolute; top: 8px; right: 8px; opacity: .85; }
+    main { flex: 1; padding: 0 8px 8px; display: flex; min-height: 0; }
+    model-viewer {
+      position: relative; flex: 1; width: 100%; height: 100%; min-height: 60vh;
+      background: #eef1f4; border: 1px solid #ddd; border-radius: 6px;
+    }
+    .replay {
+      position: absolute; top: 8px; right: 8px; opacity: .85;
+      font: inherit; padding: 4px 10px; cursor: pointer;
+    }
   </style>
 </head>
 <body>
   <header>
-    <h1></h1>
-    <label><input type="checkbox" id="sync" checked> Link cameras</label>
+    <h1>Buran vehicle flows</h1>
   </header>
 
-    <main>
-    <figure>
-      <h2>Buran Flows</h2>
-      <model-viewer id="mv1" src="models/Buran_flows_animated.glb"
-        camera-controls touch-action="pan-y" autoplay
-        ar ar-modes="webxr scene-viewer quick-look">
-        <button class="replay" data-replay="mv1">Replay</button>
-      </model-viewer>
-    </figure>
+  <main>
+    <model-viewer id="mv" src="models/Buran_flows_animated.glb"
+      camera-controls touch-action="pan-y" autoplay
+      ar ar-modes="webxr scene-viewer quick-look">
+      <button class="replay" id="replay">Replay</button>
+    </model-viewer>
   </main>
 
   <script>
-    const mv1 = document.getElementById('m
+    const mv = document.getElementById('mv');
+    document.getElementById('replay').addEventListener('click', () => {
+      mv.currentTime = 0;
+      mv.play();
+    });
+  </script>
+</body>
+</html>
