@@ -57,6 +57,8 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 const DEFAULT_MODEL = new URLSearchParams(location.search).get('model') || 'models/Buran_sound_shortest.glb';
 const D0          = 5;     // m, near-field cap: a ball closer than this is not louder than at D0
 const CALIB_PCT   = 0.90;  // the level at this percentile of near-road spots = full volume
+const BUSY_POW    = 2;     // how much louder busy roads are than quiet ones: each ball's sound is scaled by
+                           // (its betweenness, 0-1)^BUSY_POW. 0 = all balls equal, 2 = quiet roads much softer, 4 = only main roads
   
 // ---------------- scene ----------------
 const $ = id => document.getElementById(id);
@@ -95,6 +97,12 @@ function useGLTF(gltf) {
   model.traverse(o => {
     if (/^particle_/.test(o.name)) particles.push(o);
     else if (o.isMesh && o.material) o.material.side = THREE.DoubleSide;
+  });
+  // ball size encodes betweenness (part_r in the R script): smallest ball = 0, largest = 1
+  const rs = particles.map(p => p.scale.x), rmin = Math.min(...rs), rmax = Math.max(...rs);
+  particles.forEach(p => {
+    const q = rmax > rmin ? (p.scale.x - rmin) / (rmax - rmin) : 1;
+    p.userData.w = Math.pow(Math.max(q, 0.02), BUSY_POW);
   });
   mixer = new THREE.AnimationMixer(model);
   gltf.animations.forEach(c => mixer.clipAction(c).play());
@@ -139,7 +147,7 @@ function measure(at, withPan) {
   for (const p of particles) {
     p.getWorldPosition(tmp);
     const dx = (tmp.x - at.x) * mapScale, dz = (tmp.z - at.z) * mapScale, dy = (tmp.y - at.y) * mapScale / vexag;
-    const d2 = dx * dx + dy * dy + dz * dz, w = 1 / (d2 + D0 * D0);
+    const d2 = dx * dx + dy * dy + dz * dz, w = p.userData.w / (d2 + D0 * D0);
     I += w;
     if (withPan) px += w * (dx * right.x + dz * right.z) / Math.sqrt(d2 + 1e-6);
   }
