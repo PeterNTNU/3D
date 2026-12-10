@@ -56,11 +56,11 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
 // ---------------- settings ----------------
+const DEFAULT_MODEL = new URLSearchParams(location.search).get('model') || 'Buran_shortest_sound.glb';
 const D0          = 5;     // m, near-field cap: a ball closer than this is not louder than at D0
 const PIN_HEIGHT  = 1.7;   // m above the ground for the red-pin listener (ear height)
 const CALIB_PCT   = 0.90;  // the level at this percentile of near-road spots = full volume
-const DEFAULT_MODEL = new URLSearchParams(location.search).get('model') || 'Buran_AR_shortest.glb';
-
+  
 // ---------------- scene ----------------
 const $ = id => document.getElementById(id);
 const view = $('view');
