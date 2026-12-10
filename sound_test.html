@@ -57,7 +57,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 const DEFAULT_MODEL = new URLSearchParams(location.search).get('model') || 'models/Buran_sound_shortest.glb';
 const D0          = 5;     // m, near-field cap: a ball closer than this is not louder than at D0
 const CALIB_PCT   = 0.90;  // the level at this percentile of near-road spots = full volume
-const BUSY_POW    = 2;     // how much louder busy roads are than quiet ones: each ball's sound is scaled by
+const BUSY_POW    = 3;     // how much louder busy roads are than quiet ones: each ball's sound is scaled by
                            // (its betweenness, 0-1)^BUSY_POW. 0 = all balls equal, 2 = quiet roads much softer, 4 = only main roads
   
 // ---------------- scene ----------------
