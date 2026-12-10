@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Buran – traffic sound from the flow model</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #e9ecef; font: 14px/1.4 system-ui, sans-serif; color: #222; }
+  #view { position: absolute; inset: 0; }
+  #panel { position: absolute; top: 12px; left: 12px; width: 280px; background: rgba(255,255,255,.93);
+           border-radius: 10px; padding: 12px 14px; box-shadow: 0 2px 10px rgba(0,0,0,.15); }
+  #panel h1 { font-size: 15px; margin: 0 0 6px; }
+  #panel p { margin: 4px 0 8px; color: #555; font-size: 12.5px; }
+  .row { display: flex; align-items: center; gap: 8px; margin: 7px 0; }
+  .row label { flex: 0 0 92px; font-size: 12.5px; }
+  .row input[type=range] { flex: 1; }
+  button { font: inherit; padding: 6px 10px; border-radius: 6px; border: 1px solid #888; background: #fff; cursor: pointer; }
+  button.primary { background: #1d6fb8; color: #fff; border-color: #1d6fb8; }
+  #meter { height: 14px; background: #ddd; border-radius: 7px; overflow: hidden; }
+  #meterbar { height: 100%; width: 0; background: linear-gradient(90deg, #3b8, #fc3 60%, #e43); transition: width .08s; }
+  #level { font-variant-numeric: tabular-nums; font-size: 12.5px; color: #333; }
+  #status { font-size: 12px; color: #a33; min-height: 1em; }
+  #drop { position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
+          background: rgba(29,111,184,.15); border: 4px dashed #1d6fb8; font-size: 20px; color: #1d6fb8; pointer-events: none; }
+  small { color: #666; }
+</style>
+<script type="importmap">
+{ "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="view"></div>
+<div id="drop">Drop the .glb here</div>
+<div id="panel">
+  <h1>Traffic sound from the flow model</h1>
+  <p>Loudness comes from the moving balls: every ball adds sound that fades with distance, so you hear the busy roads and the traffic passing. Click the model to move the listener (red pin).</p>
+  <div class="row"><button id="load">Open .glb…</button><input id="file" type="file" accept=".glb" hidden>
+    <button id="start" class="primary" disabled>Start sound</button></div>
+  <div class="row"><label>Listener</label>
+    <select id="mode"><option value="pin">Red pin (click to move)</option><option value="camera">Follows the camera</option></select></div>
+  <div class="row"><label>Level</label><div style="flex:1"><div id="meter"><div id="meterbar"></div></div></div></div>
+  <div class="row"><label></label><span id="level">–</span></div>
+  <div class="row"><label>Volume</label><input id="vol" type="range" min="0" max="1" step="0.01" value="0.7"></div>
+  <div class="row"><label>Range (dB)</label><input id="range" type="range" min="10" max="50" step="1" value="30"><span id="rangev">30</span></div>
+  <div class="row"><label>Map scale 1:</label><input id="scale" type="number" min="1" step="1" style="width:90px"><small id="scalesrc"></small></div>
+  <div class="row"><button id="calib">Recalibrate</button><button id="own">Own sound…</button><input id="sndfile" type="file" accept="audio/*" hidden></div>
+  <div id="status"></div>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+// ---------------- settings ----------------
+const D0          = 5;     // m, near-field cap: a ball closer than this is not louder than at D0
+const PIN_HEIGHT  = 1.7;   // m above the ground for the red-pin listener (ear height)
+const CALIB_PCT   = 0.90;  // the level at this percentile of near-road spots = full volume
+const DEFAULT_MODEL = new URLSearchParams(location.search).get('model') || 'Buran_AR_shortest.glb';
+
+// ---------------- scene ----------------
+const $ = id => document.getElementById(id);
+const view = $('view');
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+view.appendChild(renderer.domElement);
+const scene  = new THREE.Scene();
+scene.background = new THREE.Color(0xe9ecef);
+const camera = new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 0.001, 100);
+camera.position.set(0, 0.8, 1.0);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8f80, 1.6));
+const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(-0.5, 1, 0.6); scene.add(sun);
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+let model = null, mixer = null, particles = [], pickables = [];
+let mapScale = 2000, vexag = 1;             // real metres per model unit (horizontal), vertical exaggeration
+let Lmax = 0;                               // calibrated level (dB) that maps to full volume
+const pin = new THREE.Mesh(new THREE.ConeGeometry(1, 3, 16), new THREE.MeshStandardMaterial({ color: 0xd01020 }));
+pin.rotation.x = Math.PI; pin.visible = false; scene.add(pin);
+const listener = new THREE.Vector3();
+const clock = new THREE.Clock();
+
+// ---------------- loading ----------------
+const loader = new GLTFLoader();
+function status(t) { $('status').textContent = t || ''; }
+
+function useGLTF(gltf) {
+  if (model) { scene.remove(model); mixer?.stopAllAction(); }
+  model = gltf.scene; scene.add(model);
+  particles = []; pickables = [];
+  model.traverse(o => {
+    if (/^particle_/.test(o.name)) particles.push(o);
+    else if (o.isMesh) {
+      pickables.push(o);
+      if (o.material) { o.material.side = THREE.DoubleSide; }
+    }
+  });
+  // particle meshes are children named after the node; keep them out of picking
+  pickables = pickables.filter(m => !particles.some(p => p === m || p.children.includes(m)));
+  mixer = new THREE.AnimationMixer(model);
+  gltf.animations.forEach(c => mixer.clipAction(c).play());
+
+  const ex = gltf.asset?.extras || {};
+  if (ex.map_scale_denominator) { mapScale = ex.map_scale_denominator; $('scalesrc').textContent = ' (from the model)'; }
+  else { $('scalesrc').textContent = ' (not in the model: enter it)'; }
+  vexag = ex.vert_exag || 1;
+  $('scale').value = Math.round(mapScale);
+
+  // frame the model, place the pin in the middle
+  const box = new THREE.Box3().setFromObject(model), size = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3());
+  const w = Math.max(size.x, size.z);
+  controls.target.copy(c); camera.position.set(c.x, c.y + 0.75 * w, c.z + 0.85 * w);
+  camera.near = w / 1000; camera.far = w * 20; camera.updateProjectionMatrix();
+  pin.scale.setScalar(w * 0.006); pin.visible = true;
+  placePinAt(c.x, c.z);
+
+  $('start').disabled = false;
+  status(particles.length ? '' : 'No animated particles found in this model (add_particles = TRUE in the R script).');
+  mixer.update(0.01); calibrate();
+}
+
+function loadFromBuffer(buf) {
+  status('Loading model …');
+  loader.parse(buf, '', useGLTF, e => status('Could not read the model: ' + e.message));
+}
+fetch(DEFAULT_MODEL).then(r => r.ok ? r.arrayBuffer() : Promise.reject()).then(loadFromBuffer)
+  .catch(() => status('Open or drop the .glb from the R script (e.g. ' + DEFAULT_MODEL + ').'));
+$('load').onclick = () => $('file').click();
+$('file').onchange = e => e.target.files[0]?.arrayBuffer().then(loadFromBuffer);
+addEventListener('dragover', e => { e.preventDefault(); $('drop').style.display = 'flex'; });
+addEventListener('dragleave', () => $('drop').style.display = 'none');
+addEventListener('drop', e => { e.preventDefault(); $('drop').style.display = 'none';
+  const f = [...e.dataTransfer.files].find(f => /\.glb$/i.test(f.name)); f?.arrayBuffer().then(loadFromBuffer); });
+$('scale').onchange = e => { mapScale = Math.max(1, +e.target.value || mapScale); calibrate(); };
+
+// ---------------- listener pin ----------------
+const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
+function groundY(x, z) {
+  ray.set(new THREE.Vector3(x, 1e3, z), new THREE.Vector3(0, -1, 0));
+  const hit = ray.intersectObjects(pickables, false)[0];
+  return hit ? hit.point.y : 0;
+}
+function placePinAt(x, z, y = groundY(x, z)) {
+  pin.position.set(x, y + 1.5 * pin.scale.y, z);
+  listener.set(x, y + PIN_HEIGHT * vexag / mapScale, z);
+}
+let down = null;
+renderer.domElement.addEventListener('pointerdown', e => down = [e.clientX, e.clientY]);
+renderer.domElement.addEventListener('pointerup', e => {
+  if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5 || $('mode').value !== 'pin') return;
+  ndc.set(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+  ray.setFromCamera(ndc, camera);
+  const hit = ray.intersectObjects(pickables, false)[0];
+  if (hit) placePinAt(hit.point.x, hit.point.z, hit.point.y);
+});
+$('mode').onchange = e => pin.visible = e.target.value === 'pin' && !!model;
+
+// ---------------- loudness from the particles ----------------
+const tmp = new THREE.Vector3(), right = new THREE.Vector3();
+// returns { L: level in dB (re one ball at 10 m), pan: -1..1 }
+function measure(at, withPan) {
+  let I = 0, px = 0;
+  if (withPan) right.setFromMatrixColumn(camera.matrixWorld, 0).setY(0).normalize();
+  for (const p of particles) {
+    p.getWorldPosition(tmp);
+    const dx = (tmp.x - at.x) * mapScale, dz = (tmp.z - at.z) * mapScale, dy = (tmp.y - at.y) * mapScale / vexag;
+    const d2 = dx * dx + dy * dy + dz * dz, w = 1 / (d2 + D0 * D0);
+    I += w;
+    if (withPan) px += w * (dx * right.x + dz * right.z) / Math.sqrt(d2 + 1e-6);
+  }
+  return { L: 10 * Math.log10(I * (100 + D0 * D0) + 1e-12), pan: I > 0 ? px / I : 0 };
+}
+// full volume = the level found at CALIB_PCT of spots 5-60 m from the moving balls
+function calibrate() {
+  if (!particles.length) return;
+  const Ls = [], at = new THREE.Vector3();
+  for (let i = 0; i < 300; i++) {
+    const p = particles[Math.floor(Math.random() * particles.length)]; p.getWorldPosition(at);
+    const a = Math.random() * 2 * Math.PI, r = (5 + 55 * Math.random()) / mapScale;
+    at.x += r * Math.cos(a); at.z += r * Math.sin(a);
+    Ls.push(measure(at, false).L);
+  }
+  Ls.sort((a, b) => a - b);
+  Lmax = Ls[Math.floor(CALIB_PCT * (Ls.length - 1))];
+}
+$('calib').onclick = calibrate;
+$('range').oninput = e => $('rangev').textContent = e.target.value;
+
+// ---------------- audio: procedural road noise (or own file) ----------------
+let ac = null, src = null, lp, gain, pan, master, ownBuffer = null;
+function roadNoise(ctx) {                      // 6 s of brown-ish noise, loops seamlessly enough
+  const n = ctx.sampleRate * 6, b = ctx.createBuffer(1, n, ctx.sampleRate), d = b.getChannelData(0);
+  let last = 0;
+  for (let i = 0; i < n; i++) { last = (last + 0.02 * (Math.random() * 2 - 1)) / 1.02; d[i] = last * 3.5; }
+  for (let i = 0; i < 2000; i++) { const f = i / 2000; d[i] = d[i] * f + d[n - 2000 + i] * (1 - f); }  // cross-fade the loop seam
+  return b;
+}
+function startSource() {
+  if (src) { src.stop(); src.disconnect(); }
+  src = ac.createBufferSource(); src.buffer = ownBuffer || roadNoise(ac); src.loop = true;
+  src.connect(lp); src.start();
+}
+let playing = false;
+function initAudio() {
+  if (!ac) ac = new AudioContext();
+  if (lp) return;
+  lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 600;
+  gain = ac.createGain(); gain.gain.value = 0;
+  pan = ac.createStereoPanner();
+  master = ac.createGain(); master.gain.value = +$('vol').value;
+  lp.connect(gain).connect(pan).connect(master).connect(ac.destination);
+  startSource();
+}
+$('start').onclick = async () => {
+  initAudio();
+  playing = !playing;
+  if (playing) await ac.resume(); else await ac.suspend();
+  $('start').textContent = playing ? 'Pause sound' : 'Start sound';
+};
+$('vol').oninput = e => master && (master.gain.value = +e.target.value);
+$('own').onclick = () => $('sndfile').click();
+$('sndfile').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  if (!ac) ac = new AudioContext();
+  ownBuffer = await ac.decodeAudioData(await f.arrayBuffer());
+  if (lp) startSource();
+  status('Using ' + f.name);
+};
+
+// ---------------- loop ----------------
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.1);
+  mixer?.update(dt);
+  controls.update();
+  if (model && particles.length) {
+    const at = $('mode').value === 'camera' ? camera.position : listener;
+    const { L, pan: p } = measure(at, true);
+    const range = +$('range').value, rel = L - Lmax;             // dB relative to full volume
+    const x = Math.min(1, Math.max(0, (rel + range) / range));   // 0 at -range dB, 1 at full
+    $('meterbar').style.width = (100 * x).toFixed(1) + '%';
+    $('level').textContent = (rel >= 0 ? '+' : '') + rel.toFixed(1) + ' dB relative to a busy road';
+    if (ac && lp && playing) {
+      const g = x <= 0 ? 0 : Math.pow(10, Math.min(rel, 3) / 20);   // dB -> amplitude, silent below the range
+      const t = ac.currentTime;
+      gain.gain.setTargetAtTime(g * (ownBuffer ? 1 : 0.5), t, 0.08);
+      lp.frequency.setTargetAtTime(350 + 2400 * x * x, t, 0.15);    // closer traffic sounds brighter
+      pan.pan.setTargetAtTime(Math.max(-0.8, Math.min(0.8, p)), t, 0.1);
+    }
+  }
+  renderer.render(scene, camera);
+});
+</script>
+</body>
+</html>
