@@ -36,14 +36,12 @@
 <div id="drop">Drop the .glb here</div>
 <div id="panel">
   <h1>Traffic sound from the flow model</h1>
-  <p>Loudness comes from the moving balls: every ball adds sound that fades with distance, so you hear the busy roads and the traffic passing. Click the model to move the listener (red pin).</p>
+  <p>Loudness comes from the moving balls: every ball adds sound that fades with distance, so you hear the busy roads and the traffic passing. Zoom and move towards a road to hear it louder.</p>
   <div class="row"><button id="load">Open .glb…</button><input id="file" type="file" accept=".glb" hidden>
     <button id="start" class="primary" disabled>Start sound</button></div>
-  <div class="row"><label>Listener</label>
-    <select id="mode"><option value="pin">Red pin (click to move)</option><option value="camera">Follows the camera</option></select></div>
   <div class="row"><label>Level</label><div style="flex:1"><div id="meter"><div id="meterbar"></div></div></div></div>
   <div class="row"><label></label><span id="level">–</span></div>
-  <div class="row"><label>Volume</label><input id="vol" type="range" min="0" max="1" step="0.01" value="0.7"></div>
+  <div class="row"><label>Volume</label><input id="vol" type="range" min="0" max="1" step="0.01" value="0.3"></div>
   <div class="row"><label>Range (dB)</label><input id="range" type="range" min="10" max="50" step="1" value="30"><span id="rangev">30</span></div>
   <div class="row"><label>Map scale 1:</label><input id="scale" type="number" min="1" step="1" style="width:90px"><small id="scalesrc"></small></div>
   <div class="row"><button id="calib">Recalibrate</button><button id="own">Own sound…</button><input id="sndfile" type="file" accept="audio/*" hidden></div>
@@ -56,9 +54,8 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
 // ---------------- settings ----------------
-const DEFAULT_MODEL = new URLSearchParams(location.search).get('model') || 'models/Buran_sound_shortest.glb';
+const DEFAULT_MODEL = new URLSearchParams(location.search).get('model') || 'models/Buran_shortest_sound.glb';
 const D0          = 5;     // m, near-field cap: a ball closer than this is not louder than at D0
-const PIN_HEIGHT  = 1.7;   // m above the ground for the red-pin listener (ear height)
 const CALIB_PCT   = 0.90;  // the level at this percentile of near-road spots = full volume
   
 // ---------------- scene ----------------
@@ -82,12 +79,9 @@ addEventListener('resize', () => {
   renderer.setSize(innerWidth, innerHeight);
 });
 
-let model = null, mixer = null, particles = [], pickables = [];
+let model = null, mixer = null, particles = [];
 let mapScale = 2000, vexag = 1;             // real metres per model unit (horizontal), vertical exaggeration
 let Lmax = 0;                               // calibrated level (dB) that maps to full volume
-const pin = new THREE.Mesh(new THREE.ConeGeometry(1, 3, 16), new THREE.MeshStandardMaterial({ color: 0xd01020 }));
-pin.rotation.x = Math.PI; pin.visible = false; scene.add(pin);
-const listener = new THREE.Vector3();
 const clock = new THREE.Clock();
 
 // ---------------- loading ----------------
@@ -97,16 +91,11 @@ function status(t) { $('status').textContent = t || ''; }
 function useGLTF(gltf) {
   if (model) { scene.remove(model); mixer?.stopAllAction(); }
   model = gltf.scene; scene.add(model);
-  particles = []; pickables = [];
+  particles = [];
   model.traverse(o => {
     if (/^particle_/.test(o.name)) particles.push(o);
-    else if (o.isMesh) {
-      pickables.push(o);
-      if (o.material) { o.material.side = THREE.DoubleSide; }
-    }
+    else if (o.isMesh && o.material) o.material.side = THREE.DoubleSide;
   });
-  // particle meshes are children named after the node; keep them out of picking
-  pickables = pickables.filter(m => !particles.some(p => p === m || p.children.includes(m)));
   mixer = new THREE.AnimationMixer(model);
   gltf.animations.forEach(c => mixer.clipAction(c).play());
 
@@ -116,13 +105,11 @@ function useGLTF(gltf) {
   vexag = ex.vert_exag || 1;
   $('scale').value = Math.round(mapScale);
 
-  // frame the model, place the pin in the middle
+  // frame the model
   const box = new THREE.Box3().setFromObject(model), size = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3());
   const w = Math.max(size.x, size.z);
   controls.target.copy(c); camera.position.set(c.x, c.y + 0.75 * w, c.z + 0.85 * w);
   camera.near = w / 1000; camera.far = w * 20; camera.updateProjectionMatrix();
-  pin.scale.setScalar(w * 0.006); pin.visible = true;
-  placePinAt(c.x, c.z);
 
   $('start').disabled = false;
   status(particles.length ? '' : 'No animated particles found in this model (add_particles = TRUE in the R script).');
@@ -142,28 +129,6 @@ addEventListener('dragleave', () => $('drop').style.display = 'none');
 addEventListener('drop', e => { e.preventDefault(); $('drop').style.display = 'none';
   const f = [...e.dataTransfer.files].find(f => /\.glb$/i.test(f.name)); f?.arrayBuffer().then(loadFromBuffer); });
 $('scale').onchange = e => { mapScale = Math.max(1, +e.target.value || mapScale); calibrate(); };
-
-// ---------------- listener pin ----------------
-const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
-function groundY(x, z) {
-  ray.set(new THREE.Vector3(x, 1e3, z), new THREE.Vector3(0, -1, 0));
-  const hit = ray.intersectObjects(pickables, false)[0];
-  return hit ? hit.point.y : 0;
-}
-function placePinAt(x, z, y = groundY(x, z)) {
-  pin.position.set(x, y + 1.5 * pin.scale.y, z);
-  listener.set(x, y + PIN_HEIGHT * vexag / mapScale, z);
-}
-let down = null;
-renderer.domElement.addEventListener('pointerdown', e => down = [e.clientX, e.clientY]);
-renderer.domElement.addEventListener('pointerup', e => {
-  if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5 || $('mode').value !== 'pin') return;
-  ndc.set(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
-  ray.setFromCamera(ndc, camera);
-  const hit = ray.intersectObjects(pickables, false)[0];
-  if (hit) placePinAt(hit.point.x, hit.point.z, hit.point.y);
-});
-$('mode').onchange = e => pin.visible = e.target.value === 'pin' && !!model;
 
 // ---------------- loudness from the particles ----------------
 const tmp = new THREE.Vector3(), right = new THREE.Vector3();
@@ -243,7 +208,7 @@ renderer.setAnimationLoop(() => {
   mixer?.update(dt);
   controls.update();
   if (model && particles.length) {
-    const at = $('mode').value === 'camera' ? camera.position : listener;
+    const at = camera.position;
     const { L, pan: p } = measure(at, true);
     const range = +$('range').value, rel = L - Lmax;             // dB relative to full volume
     const x = Math.min(1, Math.max(0, (rel + range) / range));   // 0 at -range dB, 1 at full
